@@ -87,6 +87,64 @@ import Testing
         k.d.cancel()
     }
 
+    @Test func withoutAnyDownItStopsSoon() async {
+        let k = await Desk { $0.unsure = .milliseconds(60) }
+        var lost = 0
+        k.d.keyIsDown = { false }
+        k.d.keyWasLost = { lost += 1 }
+        k.d.keyDown()
+        #expect(await k.until { k.kept?.reason == .notSure })
+        #expect(!k.sound.isOn && k.to.typed.isEmpty && lost == 1)
+    }
+
+    @Test func aKeyUpLostRightAtTheStart() async {
+        let k = await Desk()
+        var asked = 0
+        k.d.keyIsDown = { asked += 1; return asked == 1 }
+        k.d.keyDown()
+        #expect(await k.until { !k.sound.isOn })
+    }
+
+    @Test func aBumpedKeyLosesNothing() async {
+        let k = await Desk { $0.shortcut = .zero }
+        k.d.keyDown()
+        #expect(await k.until { k.d.heard == "hello" })
+        k.d.otherKey()
+        #expect(!k.sound.isOn)
+        #expect(await k.until { k.kept?.reason == .otherKey })
+        #expect(k.kept?.text == "Hello world" && k.to.typed.isEmpty)
+    }
+
+    @Test func aShortcutAtTheStartIsDropped() async {
+        let k = await Desk()
+        k.d.keyDown()
+        #expect(await k.until { k.d.heard == "hello" })
+        k.d.otherKey()
+        #expect(k.d.phase == .idle && !k.sound.isOn && k.d.waiting.isEmpty)
+    }
+
+    @Test func sleepWhileTheTextIsBeingMade() async {
+        let k = await Desk()
+        k.d.keyDown()
+        #expect(await k.until { k.d.heard == "hello" })
+        k.d.keyUp(); k.d.interrupt()
+        #expect(await k.until { k.kept?.reason == .interrupted })
+        #expect(k.to.typed.isEmpty)
+    }
+
+    @Test func beforeTheLanguagesAreKnown() {
+        let d = Dictation(store: DictateStore(folder: AppFolder(url: FileManager.default.temporaryDirectory.appendingPathComponent("novrin-dictate-none-\(UUID().uuidString)"))), sound: FakeSound(), recogniser: FakeRecogniser(), destination: FakeDestination(), permissions: FakePermissions())
+        d.keyDown()
+        if case .telling(.trouble) = d.phase {} else { Issue.record("\(d.phase)") }
+    }
+
+    @Test func onlyALineBreak() async {
+        let k = await Desk()
+        k.recogniser.final = "new line"
+        #expect(await k.dictate())
+        #expect(k.to.text == "\n" && k.d.phase == .idle)
+    }
+
     @Test func itNeverListensForever() async {
         let k = await Desk { $0.longest = .milliseconds(60) }
         k.d.keyDown()
@@ -213,6 +271,39 @@ import Testing
         let k = await Desk()
         #expect(await k.dictate { k.to.window = nil })
         #expect(k.to.typed.isEmpty && k.kept?.reason == .otherWindow("Mail"))
+    }
+
+    @Test func theKeyboardIsInAPanelOfAnotherApp() async {
+        let k = await Desk()
+        k.to.isElsewhere = true
+        #expect(await k.dictate())
+        #expect(k.to.typed.isEmpty && k.kept?.reason == .elsewhere("Mail"))
+    }
+
+    @Test func anAppThatDoesNotAnswer() async {
+        let atTheStart = await Desk()
+        atTheStart.to.answered = false
+        #expect(await atTheStart.dictate { atTheStart.to.answered = true })
+        #expect(atTheStart.to.typed.isEmpty && atTheStart.kept?.reason == .noAnswer("Mail"))
+        let atTheEnd = await Desk()
+        #expect(await atTheEnd.dictate { atTheEnd.to.answered = false })
+        #expect(atTheEnd.to.typed.isEmpty && atTheEnd.kept?.reason == .noAnswer("Mail"))
+    }
+
+    @Test func oneMissedAnswerWhileTypingIsForgiven() async {
+        let k = await Desk()
+        k.recogniser.final = String(repeating: "word ", count: 20)
+        k.to.afterSend = { if k.to.typed.count == 2 { let n = k.to.asked; k.to.answered = false; k.to.beforePlace = { if k.to.asked > n + 1 { k.to.answered = true } } } }
+        #expect(await k.dictate())
+        #expect(k.kept == nil && k.to.typed.count == 5)
+    }
+
+    @Test func aSlowAppIsNotCutOff() async {
+        let k = await Desk { $0.finish = .milliseconds(100) }
+        k.recogniser.final = String(repeating: "word ", count: 40)
+        k.to.slow = .milliseconds(25)
+        #expect(await k.dictate())
+        #expect(k.kept == nil && k.to.typed.count == 10)
     }
 
     @Test func anAppThatNeverSaysItsWindow() async {

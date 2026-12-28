@@ -25,7 +25,8 @@ import Observation
         dictation.keyIsDown = { [key] in key.isDown }
         key.onDown = { [dictation, access] in access.refresh(); dictation.keyDown() }
         key.onUp = { [dictation] in dictation.keyUp() }
-        key.onOther = { [dictation] in if dictation.phase == .listening { dictation.cancel() } }
+        key.onOther = { [dictation] in dictation.otherKey() }
+        dictation.keyWasLost = { [key] in key.reset() }
         key.onEscape = { [dictation] in dictation.cancel() }
     }
 
@@ -58,7 +59,10 @@ import Observation
     func refresh() {
         let had = access.accessibility
         access.refresh()
-        if access.accessibility != had { key.watchModifiers() }
+        guard access.accessibility != had else { return }
+        key.watchModifiers()
+        // Without it Right ⌥ is no longer noticed, so nothing would be said when it is held
+        if had { dictation.warn(.needsAccessibility) }
     }
 
     func appBecameActive() {

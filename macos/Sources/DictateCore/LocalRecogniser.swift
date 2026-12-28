@@ -121,7 +121,9 @@ public struct LocalRecogniser: Recogniser {
 /// Puts the parts of what was heard together.
 struct Pieces {
     private var fixed = "", open = ""
-    var text: String { (fixed + open).trimmingCharacters(in: .whitespaces) }
+    /// Used by `addWhole` only.
+    private var shown: String?
+    var text: String { (shown ?? fixed + open).trimmingCharacters(in: .whitespaces) }
 
     private static func join(_ a: String, _ b: String) -> String {
         guard let last = a.last, let first = b.first, !last.isWhitespace, !first.isWhitespace, !",.!?;:".contains(first) else { return a + b }
@@ -136,8 +138,11 @@ struct Pieces {
     /// The older recogniser repeats everything since its last pause, or since the start; which of the two differs between versions of macOS.
     mutating func addWhole(_ s: String, ends: Bool) {
         if s.isEmpty { return }
-        let whole = !fixed.isEmpty && s.lowercased().hasPrefix(fixed.lowercased()) ? s : Self.join(fixed, s)
-        if ends { fixed = whole; open = "" } else { open = String(whole.dropFirst(fixed.count)) }
+        // Compared by words alone, since commas and capitals still change. One equal word proves nothing: “No. No, I will stay.”
+        func words(_ s: String) -> [String] { s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+        let before = words(fixed)
+        let whole = before.count > 1 && words(s).starts(with: before) ? s : Self.join(fixed, s)
+        if ends { fixed = whole; open = ""; shown = whole } else { shown = whole }
     }
 }
 

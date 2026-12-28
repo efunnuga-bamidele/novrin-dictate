@@ -11,7 +11,10 @@ import Carbon.HIToolbox
         NSWorkspace.shared.frontmostApplication.map { AppRef(pid: $0.processIdentifier, name: $0.localizedName ?? "the app", bundle: $0.bundleIdentifier) }
     }
     public var secureTyping: Bool { IsSecureEventInputEnabled() }
-    public func place(in app: AppRef) async -> Place { await eyes.look(at: app) }
+    public func place(in app: AppRef) async -> Place {
+        // Questions about Dictate's own window are answered on the thread that asks, and windows belong to the main one
+        app.pid == getpid() ? Look.at(app) : await eyes.look(at: app)
+    }
 
     public func send(_ piece: Typing.Piece, to app: AppRef) { for e in Self.events(piece) { e.postToPid(app.pid) } }
 
@@ -32,30 +35,67 @@ import Carbon.HIToolbox
     }
 }
 
-/// Asks another app about its window and field. The answer waits for that app, so this stays off the main thread.
+/// The answer waits for the other app, so this stays off the main thread.
 private actor Eyes {
-    private static let terminals: Set<String> = [
-        "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper",
-    ]
+    func look(at app: AppRef) -> Place { Look.at(app) }
+}
 
-    private static func read(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        return AXUIElementCopyAttributeValue(e, name as CFString, &value) == .success ? value : nil
-    }
-    private static func element(_ e: AXUIElement, _ name: String) -> AXUIElement? {
-        guard let v = read(e, name), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
-        return unsafeDowncast(v, to: AXUIElement.self)
+/// Asks an app about its window and field.
+enum Look {
+    /// Where a line break could run a command: terminals, and editors that have one inside.
+    static func hasTerminal(_ bundle: String) -> Bool {
+        bundle.hasPrefix("com.jetbrains.") || bundle.hasPrefix("com.microsoft.VSCode") || [
+            "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper",
+            "com.vscodium", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed",
+        ].contains(bundle)
     }
 
-    func look(at app: AppRef) -> Place {
+    /// Reads, and remembers whether an app was too slow. “There is none” is an answer.
+    private struct Reader {
+        var answered = true
+        mutating func read(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+            guard answered else { return nil }
+            var value: CFTypeRef?
+            let result = AXUIElementCopyAttributeValue(e, name as CFString, &value)
+            if result == .cannotComplete { answered = false }
+            return result == .success ? value : nil
+        }
+        mutating func element(_ e: AXUIElement, _ name: String) -> AXUIElement? {
+            guard let v = read(e, name), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+            let found = unsafeDowncast(v, to: AXUIElement.self)
+            AXUIElementSetMessagingTimeout(found, 1)
+            return found
+        }
+    }
+
+    private static func pid(_ e: AXUIElement) -> pid_t? {
+        var pid: pid_t = 0
+        return AXUIElementGetPid(e, &pid) == .success ? pid : nil
+    }
+
+    static func at(_ app: AppRef) -> Place {
+        var r = Reader()
         let e = AXUIElementCreateApplication(app.pid)
         AXUIElementSetMessagingTimeout(e, 1)
-        var place = Place(app: app, window: Self.element(e, kAXFocusedWindowAttribute).map(WindowToken.init))
-        if let id = app.bundle, Self.terminals.contains(id) { place.takesLines = false }
-        guard let field = Self.element(e, kAXFocusedUIElementAttribute) else { return place }
-        AXUIElementSetMessagingTimeout(field, 1)
-        place.isPassword = Self.read(field, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole
-        if let role = Self.read(field, kAXRoleAttribute) as? String, [kAXTextFieldRole, kAXComboBoxRole].contains(role) { place.takesLines = false }
+        var place = Place(app: app, window: r.element(e, kAXFocusedWindowAttribute).map(WindowToken.init))
+        if let id = app.bundle, hasTerminal(id) { place.takesLines = false }
+        if let field = r.element(e, kAXFocusedUIElementAttribute) {
+            place.isPassword = r.read(field, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole
+            if let role = r.read(field, kAXRoleAttribute) as? String, [kAXTextFieldRole, kAXComboBoxRole].contains(role) { place.takesLines = false }
+        }
+        place.answered = r.answered
+        place.isElsewhere = keyboardIsElsewhere(than: app.pid)
         return place
+    }
+
+    /// A panel can take the keyboard while another app stays in front.
+    private static func keyboardIsElsewhere(than pid: pid_t) -> Bool {
+        var r = Reader()
+        let all = AXUIElementCreateSystemWide()
+        guard let field = r.element(all, kAXFocusedUIElementAttribute) else { return false }
+        // The parts of a web page belong to a helper process, their window to the browser
+        let owner = r.element(field, kAXWindowAttribute).flatMap(Self.pid) ?? Self.pid(field)
+        guard let owner, owner != pid, let other = NSRunningApplication(processIdentifier: owner) else { return false }
+        return other.activationPolicy != .prohibited
     }
 }

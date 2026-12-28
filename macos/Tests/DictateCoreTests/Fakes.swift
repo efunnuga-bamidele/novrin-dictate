@@ -54,7 +54,8 @@ struct Trouble: LocalizedError { var errorDescription: String? }
     var front: AppRef? = mail
     var secureTyping = false
     var window: WindowToken? = WindowToken("window 1" as NSString)
-    var isPassword = false, takesLines = true
+    var isPassword = false, takesLines = true, isElsewhere = false, answered = true
+    var slow: Duration?
     var asked = 0
     var typed: [(piece: Typing.Piece, app: AppRef)] = []
     var afterSend: (() -> Void)?
@@ -62,7 +63,8 @@ struct Trouble: LocalizedError { var errorDescription: String? }
     func place(in app: AppRef) async -> Place {
         asked += 1
         beforePlace?()
-        return Place(app: app, window: window, isPassword: isPassword, takesLines: takesLines)
+        if let slow { try? await Task.sleep(for: slow) }
+        return Place(app: app, window: window, isPassword: isPassword, takesLines: takesLines, isElsewhere: isElsewhere, answered: answered)
     }
     func send(_ piece: Typing.Piece, to app: AppRef) { typed.append((piece, app)); afterSend?() }
     var text: String { typed.map { if case .text(let t) = $0.piece { t } else { "\n" } }.joined() }

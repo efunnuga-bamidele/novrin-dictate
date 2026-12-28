@@ -42,7 +42,8 @@ import AVFoundation
         engine.inputNode.removeTap(onBus: 0)
         let format = engine.inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw Failure.none }
-        engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: format, block: tap(feed, level))
+        // No format of our own: when it changed in between, installTap would end the app
+        engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: nil, block: tap(feed, level))
         engine.prepare()
         try engine.start()
     }

@@ -32,6 +32,7 @@ import NovrinKit
     /// Returns false when macOS refuses the shortcut; the one before it then stays.
     func set(_ new: KeyChoice) -> Bool {
         Self.current = self
+        if case .combo = new, new == choice, combo != nil { return true }
         if case .combo(let c) = new, !isDeaf {
             installHandler()
             guard let ref = register(c.keyCode, c.modifiers, ID.combo, exclusive: true) else { return false }
@@ -70,6 +71,13 @@ import NovrinKit
         comboIsDown = false
     }
 
+    /// The key went up without anybody saying so. The next press starts afresh.
+    func reset() {
+        endSingle()
+        single?.release()
+        comboIsDown = false
+    }
+
     /// Whether the keyboard itself says the key is down.
     var isDown: Bool {
         switch choice {
@@ -95,6 +103,7 @@ import NovrinKit
                 try? await Task.sleep(for: Self.patience)
                 guard !Task.isCancelled, let self else { return }
                 self.waiting = nil
+                guard self.isDeaf || self.isDown else { return self.reset() }
                 self.onDown()
             }
         case .up:

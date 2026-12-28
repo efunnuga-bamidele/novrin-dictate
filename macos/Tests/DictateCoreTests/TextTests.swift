@@ -18,7 +18,7 @@ import Testing
         ("we need new tools full stop. We go", "We need new tools. We go"), ("Is that right question mark?", "Is that right?"), ("stop exclamation mark", "Stop!"),
         ("We have a new line of products", "We have a new line of products"), ("we start new line of work", "We start new line of work"), ("The new paragraph is good", "The new paragraph is good"),
         ("put a question mark there", "Put a question mark there"), ("three question marks", "Three question marks"), ("alpha newline beta New Line gamma", "Alpha\nBeta\nGamma"), ("one new line", "One new line"), ("new line", "\n"),
-        ("the end of the period.", "The end of the period."),
+        ("he came to full stop at the lights", "He came to full stop at the lights"), ("the end of the period.", "The end of the period."),
     ]) func commands(_ from: String, _ to: String) { #expect(en(from) == to) }
 
     @Test(arguments: [
@@ -106,6 +106,12 @@ import Testing
         var b = Pieces()       // repeats everything
         b.addWhole("Good morning", ends: true); b.addWhole("Good morning today", ends: false); b.addWhole("Good morning today we go", ends: true)
         #expect(b.text == "Good morning today we go")
+        var c = Pieces()       // repeats everything, with other commas
+        c.addWhole("good morning everyone", ends: true); c.addWhole("Good morning, everyone. Today", ends: false)
+        #expect(c.text == "Good morning, everyone. Today")
+        var d = Pieces()
+        d.addWhole("No", ends: true); d.addWhole("No I will stay", ends: true)
+        #expect(d.text == "No No I will stay")
     }
 }
 

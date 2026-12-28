@@ -3,12 +3,16 @@ import Observation
 
 /// Why a text was not typed.
 public enum Reason: Equatable, Sendable {
-    case otherApp(String), otherWindow(String), password, noAccessibility, tooLong, interrupted, tooSlow, trouble(String)
+    case otherApp(String), otherWindow(String), elsewhere(String), noAnswer(String), password, noAccessibility, tooLong, notSure, otherKey, interrupted, tooSlow, trouble(String)
 
     public var words: String {
         switch self {
         case .otherApp(let name): "You left \(name) while speaking, so nothing was typed."
         case .otherWindow(let name): "Another window of \(name) is in front now, so nothing was typed."
+        case .elsewhere(let name): "The cursor is not in \(name) but in a panel of another app, so nothing was typed."
+        case .noAnswer(let name): "\(name) did not answer, so Dictate could not check where the cursor is. Nothing was typed."
+        case .notSure: "Dictate could not tell whether the key was still down, so it stopped listening and did not type."
+        case .otherKey: "Another key was pressed, so Dictate stopped listening and did not type."
         case .password: "This is a password field. Dictate never types there."
         case .noAccessibility: "Dictate may not type into other apps yet. Allow it under Accessibility."
         case .tooLong: "Dictate stopped after five minutes and did not type."
@@ -72,10 +76,16 @@ public enum Message: Equatable, Sendable {
     @ObservationIgnored private let limits: Limits
     /// Whether the key is down according to the keyboard itself.
     @ObservationIgnored public var keyIsDown: @MainActor () -> Bool = { true }
+    /// The key went up, or has to count as up, without anybody saying so.
+    @ObservationIgnored public var keyWasLost: @MainActor () -> Void = {}
 
     public struct Limits: Sendable {
         public var look = Duration.milliseconds(100)
         public var longest = Duration.seconds(300)
+        /// When the keyboard never said that the key is down.
+        public var unsure = Duration.seconds(30)
+        /// Another key within this time means a normal shortcut.
+        public var shortcut = Duration.seconds(1)
         public var shortest = Duration.milliseconds(250)
         public var finish = Duration.seconds(15)
         public var betweenPieces = Duration.milliseconds(8)
@@ -88,6 +98,7 @@ public enum Message: Equatable, Sendable {
     /// Set when listening ended in a way after which nothing may be typed.
     @ObservationIgnored private var keepBecause: Reason?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var finishing: Task<Void, Never>?
 
     public init(store: DictateStore, sound: any SoundSource, recogniser: any Recogniser, destination: any Destination, permissions: any Permissions, limits: Limits = Limits()) {
         self.store = store
@@ -159,16 +170,27 @@ public enum Message: Equatable, Sendable {
         stop(keeping: nil)
     }
 
-    /// Escape, or another key while a single key is held: everything is dropped.
+    /// Escape: everything is dropped.
     public func cancel() { if isBusy { drop() } }
 
+    /// Another key while a single key is held. At the start it is a normal shortcut; later it may be a slip, and nothing said is lost.
+    public func otherKey() {
+        guard phase == .listening else { return }
+        if heard.isEmpty || ContinuousClock.now - started < limits.shortcut { drop() } else { stop(keeping: .otherKey) }
+    }
+
     /// The Mac sleeps, the screen is locked, the user changes.
-    public func interrupt() { stop(keeping: .interrupted) }
+    public func interrupt() {
+        // Too late to stop listening, but not to keep the text from being typed
+        if phase == .working { keepBecause = keepBecause ?? .interrupted }
+        stop(keeping: .interrupted)
+    }
 
     private func whatIsMissing() -> Message? {
         if permissions.microphone != .given { return .needsMicrophone }
         if permissions.speech != .given { return .needsSpeech }
         if !permissions.accessibility { return .needsAccessibility }
+        if !knowsLanguages { return .trouble("Dictate is still finding out which languages this Mac has. Try again in a moment.") }
         if language == nil { return .noLanguage }
         if destination.secureTyping { return .password }
         return nil
@@ -182,13 +204,13 @@ public enum Message: Equatable, Sendable {
         keepBecause = reason
         phase = .working
         let id = run
-        tasks.append(Task { [weak self, limits] in
+        finishing = Task { [weak self, limits] in
             try? await Task.sleep(for: limits.finish)
             guard !Task.isCancelled, let self, self.run == id, self.phase == .working else { return }
             let text = self.cleaned()
             self.drop()
             if text.isEmpty { self.tell(.trouble("macOS took too long to understand what was said. Try once more.")) } else { self.keep(text, .tooSlow) }
-        })
+        }
     }
 
     private func drop() {
@@ -196,20 +218,24 @@ public enum Message: Equatable, Sendable {
         run += 1
         tasks.forEach { $0.cancel() }
         tasks = []
+        finishing?.cancel()
+        finishing = nil
         level = 0
         phase = .idle
     }
 
     /// The second way to notice that the key went up. It believes “up” only after it has seen “down”, since not every keyboard tool tells macOS about its keys.
     private func watchKey(_ id: Int) async {
-        var seen = false
+        var seen = keyIsDown()
         while true {
             try? await Task.sleep(for: limits.look)
             guard !Task.isCancelled, run == id, phase == .listening else { return }
             let down = keyIsDown()
-            if seen, !down { return keyUp() }
+            if seen, !down { keyWasLost(); return keyUp() }
             seen = seen || down
-            if ContinuousClock.now - started >= limits.longest { return stop(keeping: .tooLong) }
+            let past = ContinuousClock.now - started
+            if past >= limits.longest { keyWasLost(); return stop(keeping: .tooLong) }
+            if !seen, past >= limits.unsure { keyWasLost(); return stop(keeping: .notSure) }
         }
     }
 
@@ -229,7 +255,9 @@ public enum Message: Equatable, Sendable {
         // It gave up while the key was still held
         if phase == .listening { stop(keeping: nil); problem = problem ?? "The recogniser stopped early." }
         let text = store.cleaner(for: language).clean(heard)
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // From here on the time is the other app's, not the recogniser's
+        finishing?.cancel()
+        if text.isEmpty {
             drop()
             return tell(problem.map(Message.trouble) ?? .nothingHeard)
         }
@@ -246,12 +274,18 @@ public enum Message: Equatable, Sendable {
             if !permissions.accessibility { return .noAccessibility }
             if destination.front?.pid != app.pid { return .otherApp(app.name) }
             if destination.secureTyping { return .password }
-            return nil
+            return keepBecause
+        }
+        /// What only the other app knows.
+        func refusal(_ now: Place) -> Reason? {
+            if !now.answered { return .noAnswer(app.name) }
+            if now.isPassword { return .password }
+            return now.isElsewhere ? .elsewhere(app.name) : nil
         }
         if let reason = refusal() { return keep(text, reason) }
         var now = await destination.place(in: app)
         guard run == id else { return }
-        if now.isPassword { return keep(text, .password) }
+        if let reason = start.answered ? refusal(now) : .noAnswer(app.name) { return keep(text, reason) }
         if let window = start.window, now.window != window { return keep(text, .otherWindow(app.name)) }
         let window = now.window
         for (n, piece) in Typing.pieces(text, takesLines: now.takesLines).enumerated() {
@@ -261,8 +295,12 @@ public enum Message: Equatable, Sendable {
             guard run == id else { return }
             now = await destination.place(in: app)
             guard run == id else { return }
-            if now.isPassword { return keep(text, .password, partly: true) }
-            // An app busy with the text may be too slow to say which window it is
+            // An app busy with the text gets a second chance to answer
+            if !now.answered {
+                now = await destination.place(in: app)
+                guard run == id else { return }
+            }
+            if let reason = refusal(now) { return keep(text, reason, partly: true) }
             if let window, let other = now.window, other != window { return keep(text, .otherWindow(app.name), partly: true) }
         }
         drop()
@@ -272,6 +310,8 @@ public enum Message: Equatable, Sendable {
 
     private func keep(_ text: String, _ reason: Reason, partly: Bool = false) {
         drop()
+        // Only line breaks: nothing worth waiting for
+        if text.allSatisfy(\.isWhitespace) { return tell(.trouble(reason.words)) }
         let kept = KeptText(text: text.trimmingCharacters(in: .whitespacesAndNewlines), reason: reason, partly: partly)
         waiting.insert(kept, at: 0)
         last = kept.text
@@ -282,6 +322,8 @@ public enum Message: Equatable, Sendable {
     // MARK: Telling
 
     private func tell(_ message: Message) { phase = .telling(message) }
+    /// Something the app noticed between two dictations.
+    public func warn(_ message: Message) { if !isBusy { tell(message) } }
     public func dismiss() { if case .telling = phase { phase = .idle } }
     public func remove(_ id: KeptText.ID) {
         waiting.removeAll { $0.id == id }

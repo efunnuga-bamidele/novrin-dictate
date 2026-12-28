@@ -70,7 +70,7 @@ public struct Cleaner: Sendable {
     /// After one of these, “new line” is something talked about and not a command.
     private var articles: Set<String> {
         switch code {
-        case "en": ["a", "an", "the", "this", "that", "another", "each", "every", "any", "our", "my", "your", "his", "her", "their", "its", "no", "one", "brand", "whole", "with", "of"]
+        case "en": ["a", "an", "the", "this", "that", "another", "each", "every", "any", "our", "my", "your", "his", "her", "their", "its", "no", "one", "brand", "whole", "with", "of", "to"]
         case "de": ["ein", "eine", "einen", "einem", "einer", "der", "die", "das", "den", "dem", "diese", "dieser", "diesen", "jede", "jeder", "kein", "keine", "unsere", "meine", "mein"]
         case "fr": ["un", "une", "le", "la", "les", "ce", "cette", "chaque", "de", "notre", "ma", "mon"]
         case "es": ["un", "una", "el", "la", "este", "esta", "cada", "de", "nuestra", "mi"]

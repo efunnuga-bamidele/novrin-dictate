@@ -49,11 +49,17 @@ public struct Place: Equatable, Sendable {
     public var isPassword: Bool
     /// False for fields with one line, and for terminals, where a line break would run a command.
     public var takesLines: Bool
-    public init(app: AppRef, window: WindowToken? = nil, isPassword: Bool = false, takesLines: Bool = true) {
+    /// Keys go to another app than the one in front: a search panel, for example.
+    public var isElsewhere: Bool
+    /// False when the app did not answer in time. The rest then says nothing.
+    public var answered: Bool
+    public init(app: AppRef, window: WindowToken? = nil, isPassword: Bool = false, takesLines: Bool = true, isElsewhere: Bool = false, answered: Bool = true) {
         self.app = app
         self.window = window
         self.isPassword = isPassword
         self.takesLines = takesLines
+        self.isElsewhere = isElsewhere
+        self.answered = answered
     }
 }
 

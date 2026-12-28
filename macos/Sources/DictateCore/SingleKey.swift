@@ -28,4 +28,7 @@ public struct SingleKey: Sendable {
         return .down
     }
     private var wasFree = true
+
+    /// Its going up was missed.
+    public mutating func release() { isDown = false; wasFree = true }
 }

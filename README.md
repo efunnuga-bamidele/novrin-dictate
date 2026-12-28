@@ -38,7 +38,7 @@ Spoken commands work in English, German, French, Spanish and Italian.
 ## Limits
 
 - Some apps, such as remote screens, may not take typed text. Use **Copy Last Text** in the menu bar then.
-- In fields with one line, in terminals and in code editors with a terminal inside, "new line" gives a space.
+- In fields with one line, in terminals and in code editors with a terminal inside, "new line" gives a space. Dictate knows these apps by a list. In a terminal that is not on it, "new line" may run what you typed, so leave it out there.
 - One dictation ends after five minutes.
 - It has been tried on one Mac with Apple silicon and macOS 27. The download is for Apple silicon only.
 

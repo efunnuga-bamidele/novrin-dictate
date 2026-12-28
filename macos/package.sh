@@ -7,8 +7,11 @@ source ./app.env
 ../../novrin-kit/scripts/package-app.sh "$PWD" --app-only >/dev/null
 app="dist/$NAME.app"
 /usr/libexec/PlistBuddy -c "Set :NSHumanReadableCopyright Copyright © 2026 Novrin. MIT licence." "$app/Contents/Info.plist"
+# Debug notes hold the folder this was built in, and with it the user's name
+strip -S "$app/Contents/MacOS/$EXECUTABLE"
 codesign --force --sign - --options runtime --entitlements app.entitlements "$app"
 codesign --verify --strict "$app"
+if grep -rqaF "/Users/" "$app"; then echo "A path of this Mac is still in the app" >&2; exit 1; fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/novrin-package.XXXXXX")
 trap 'rm -r "$work"' EXIT
 ditto "$app" "$work/$NAME.app"

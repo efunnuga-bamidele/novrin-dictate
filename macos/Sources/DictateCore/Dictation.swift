@@ -9,7 +9,7 @@ public enum Reason: Equatable, Sendable {
         switch self {
         case .otherApp(let name): "You left \(name) while speaking, so nothing was typed."
         case .otherWindow(let name): "Another window of \(name) is in front now, so nothing was typed."
-        case .elsewhere(let name): "The cursor is not in \(name) but in a panel of another app, so nothing was typed."
+        case .elsewhere(let name): "The cursor was not in \(name) but in a panel of another app, so nothing was typed."
         case .noAnswer(let name): "\(name) did not answer, so Dictate could not check where the cursor is. Nothing was typed."
         case .notSure: "Dictate could not tell whether the key was still down, so it stopped listening and did not type."
         case .otherKey: "Another key was pressed, so Dictate stopped listening and did not type."
@@ -99,6 +99,8 @@ public enum Message: Equatable, Sendable {
     @ObservationIgnored private var keepBecause: Reason?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var finishing: Task<Void, Never>?
+    /// The key went down again while the text before was still being made.
+    @ObservationIgnored private var wantsNext = false
 
     public init(store: DictateStore, sound: any SoundSource, recogniser: any Recogniser, destination: any Destination, permissions: any Permissions, limits: Limits = Limits()) {
         self.store = store
@@ -134,7 +136,9 @@ public enum Message: Equatable, Sendable {
     // MARK: The key
 
     public func keyDown() {
+        if phase == .working { wantsNext = true }
         guard !isBusy else { return }
+        wantsNext = false
         if let missing = whatIsMissing() { return tell(missing) }
         guard let app = destination.front, let language else { return }
         run += 1
@@ -159,28 +163,33 @@ public enum Message: Equatable, Sendable {
             Task { [weak self] in await self?.watchKey(id) },
             Task { [weak self] in
                 // Only the app can say that the field is a password field, and it may take a moment to answer
-                if await place.value.isPassword, let self, self.run == id, self.phase == .listening { self.drop(); self.tell(.password) }
+                if await place.value.isPassword, let self, self.run == id, self.isBusy { self.drop(); self.tell(.password) }
             },
         ]
     }
 
     public func keyUp() {
+        wantsNext = false
         guard phase == .listening else { return }
         if ContinuousClock.now - started < limits.shortest { return drop() }
         stop(keeping: nil)
     }
 
     /// Escape: everything is dropped.
-    public func cancel() { if isBusy { drop() } }
+    public func cancel() { wantsNext = false; if isBusy { drop() } }
 
     /// Another key while a single key is held. At the start it is a normal shortcut; later it may be a slip, and nothing said is lost.
     public func otherKey() {
+        wantsNext = false
         guard phase == .listening else { return }
-        if heard.isEmpty || ContinuousClock.now - started < limits.shortcut { drop() } else { stop(keeping: .otherKey) }
+        if ContinuousClock.now - started < limits.shortcut { drop() } else { stop(keeping: .otherKey) }
     }
 
     /// The Mac sleeps, the screen is locked, the user changes.
     public func interrupt() {
+        wantsNext = false
+        // Behind a lock screen nobody says that the key went up
+        keyWasLost()
         // Too late to stop listening, but not to keep the text from being typed
         if phase == .working { keepBecause = keepBecause ?? .interrupted }
         stop(keeping: .interrupted)
@@ -259,10 +268,15 @@ public enum Message: Equatable, Sendable {
         finishing?.cancel()
         if text.isEmpty {
             drop()
-            return tell(problem.map(Message.trouble) ?? .nothingHeard)
+            tell(problem.map(Message.trouble) ?? .nothingHeard)
+            return next()
         }
+        // What was said into a password field is not kept either
+        let start = await place.value
+        guard run == id else { return }
+        if start.isPassword { drop(); return tell(.password) }
         if let reason = keepBecause ?? problem.map(Reason.trouble) { return keep(text, reason) }
-        await deliver(text, to: await place.value, id: id)
+        await deliver(text, to: start, id: id)
     }
 
     // MARK: From text to the other app
@@ -282,10 +296,10 @@ public enum Message: Equatable, Sendable {
             if now.isPassword { return .password }
             return now.isElsewhere ? .elsewhere(app.name) : nil
         }
-        if let reason = refusal() { return keep(text, reason) }
+        if let reason = refusal() ?? refusal(start) { return keep(text, reason) }
         var now = await destination.place(in: app)
         guard run == id else { return }
-        if let reason = start.answered ? refusal(now) : .noAnswer(app.name) { return keep(text, reason) }
+        if let reason = refusal(now) { return keep(text, reason) }
         if let window = start.window, now.window != window { return keep(text, .otherWindow(app.name)) }
         let window = now.window
         for (n, piece) in Typing.pieces(text, takesLines: now.takesLines).enumerated() {
@@ -306,9 +320,15 @@ public enum Message: Equatable, Sendable {
         drop()
         last = text
         store.remember(text)
+        next()
     }
 
+    /// Nobody has to press again because the text before took a moment.
+    private func next() { if wantsNext, keyIsDown() { keyDown() } }
+
     private func keep(_ text: String, _ reason: Reason, partly: Bool = false) {
+        // The message has to be seen first
+        wantsNext = false
         drop()
         // Only line breaks: nothing worth waiting for
         if text.allSatisfy(\.isWhitespace) { return tell(.trouble(reason.words)) }

@@ -115,6 +115,44 @@ import Testing
         #expect(k.kept?.text == "Hello world" && k.to.typed.isEmpty)
     }
 
+    @Test func aSlipBeforeAnythingIsHeard() async {
+        let k = await Desk { $0.shortcut = .zero }
+        k.recogniser.partial = ""
+        k.d.keyDown()
+        #expect(await k.until { k.to.asked > 0 })
+        k.d.otherKey()
+        #expect(await k.until { k.kept?.reason == .otherKey })
+        #expect(k.kept?.text == "Hello world" && !k.sound.isOn)
+    }
+
+    @Test func theKeyAgainBeforeTheTextIsDone() async {
+        let k = await Desk()
+        k.to.slow = .milliseconds(30)
+        k.d.keyDown()
+        #expect(await k.until { k.d.heard == "hello" })
+        k.d.keyUp()
+        k.d.keyDown()
+        #expect(k.d.phase == .working && k.sound.starts == 1)
+        #expect(await k.until { k.d.phase == .listening })
+        #expect(k.to.text == "Hello world" && k.sound.isOn && k.sound.starts == 2)
+        k.d.cancel()
+        // Let go again before the text was done: nothing starts
+        k.d.keyDown()
+        #expect(await k.until { k.d.heard == "hello" })
+        k.d.keyUp(); k.d.keyDown(); k.d.keyUp()
+        #expect(await k.until { !k.d.isBusy })
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(k.d.phase == .idle && !k.sound.isOn && k.sound.starts == 3)
+    }
+
+    @Test func afterSleepTheKeyStartsAfresh() async {
+        let k = await Desk()
+        var lost = 0
+        k.d.keyWasLost = { lost += 1 }
+        k.d.keyDown(); k.d.interrupt()
+        #expect(lost == 1 && !k.sound.isOn)
+    }
+
     @Test func aShortcutAtTheStartIsDropped() async {
         let k = await Desk()
         k.d.keyDown()
@@ -337,6 +375,29 @@ import Testing
         k.d.keyUp()
         try? await Task.sleep(for: .milliseconds(30))
         #expect(k.to.typed.isEmpty)
+    }
+
+    @Test func aPanelThatIsGoneAtTheEnd() async {
+        let k = await Desk()
+        k.to.isElsewhere = true
+        #expect(await k.dictate { k.to.isElsewhere = false })
+        #expect(k.to.typed.isEmpty && k.kept?.reason == .elsewhere("Mail"))
+    }
+
+    @Test func aPasswordFieldThatAnswersLate() async {
+        for interrupted in [false, true] {
+            let k = await Desk()
+            k.store.update { $0.keepsHistory = true }
+            k.to.isPassword = true
+            k.to.slow = .milliseconds(80)
+            k.d.keyDown()
+            #expect(await k.until { k.d.heard == "hello" })
+            if interrupted { k.d.interrupt() } else { k.d.keyUp() }
+            #expect(k.d.phase == .working)
+            #expect(await k.until { !k.d.isBusy })
+            #expect(k.d.phase == .telling(.password) && k.to.typed.isEmpty)
+            #expect(k.d.waiting.isEmpty && k.d.last == nil && k.store.history.isEmpty)
+        }
     }
 
     @Test func aPasswordFieldAtTheEnd() async {

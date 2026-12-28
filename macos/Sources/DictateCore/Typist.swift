@@ -42,11 +42,12 @@ private actor Eyes {
 
 /// Asks an app about its window and field.
 enum Look {
-    /// Where a line break could run a command: terminals, and editors that have one inside.
+    /// Where a line break could run a command: terminals, and editors that have one inside. A list of the known ones; nothing tells a terminal from another field.
     static func hasTerminal(_ bundle: String) -> Bool {
         bundle.hasPrefix("com.jetbrains.") || bundle.hasPrefix("com.microsoft.VSCode") || [
             "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper",
             "com.vscodium", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed",
+            "com.google.android.studio", "com.anthropic.claudefordesktop", "com.openai.codex",
         ].contains(bundle)
     }
 
@@ -92,6 +93,7 @@ enum Look {
     private static func keyboardIsElsewhere(than pid: pid_t) -> Bool {
         var r = Reader()
         let all = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(all, 1)
         guard let field = r.element(all, kAXFocusedUIElementAttribute) else { return false }
         // The parts of a web page belong to a helper process, their window to the browser
         let owner = r.element(field, kAXWindowAttribute).flatMap(Self.pid) ?? Self.pid(field)

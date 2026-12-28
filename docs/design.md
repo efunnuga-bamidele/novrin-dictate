@@ -12,8 +12,8 @@ These come before every feature. When a rule and a feature disagree, the feature
 2. **It cannot be left on by accident.** Letting go can get lost (another app takes the keyboard, the Mac sleeps). So the app also asks the keyboard ten times a second whether the key is still down, and stops when it is not. It stops when the Mac sleeps, the screen locks or the user is switched, and always after five minutes. When the keyboard never says that the key is down, it stops after 30 seconds. What was heard in the last cases is kept for the user, not typed.
 3. **No sound leaves the Mac, and none is saved.** Only Apple's recognisers that work on the Mac are used. When a language cannot be done here, the app says so and does not listen. There is no other way in the code.
 4. **It downloads nothing.** Only languages that are already installed can be chosen. The app says where in System Settings macOS can add one.
-5. **Never into a password field.** macOS's secure typing is checked before listening. The field itself is asked at the same moment; its app may take a moment to answer, and a password field then stops the listening and drops the sound. Both are checked again before typing and before every piece of it.
-6. **Never into the wrong place.** The app and window in front are remembered when the key goes down. When either is another one at the end, when the keyboard is in a panel of another app, or when the app does not answer these questions, nothing is typed. The keys go to that one app, not to whatever is in front, so a switch at the last moment cannot misdirect them either.
+5. **Never into a password field.** macOS's secure typing is checked before listening. The field itself is asked at the same moment; its app may take a moment to answer, and a password field then drops everything, even when the key is already up. Both are checked again before typing and before every piece of it.
+6. **Never into the wrong place.** The app and window in front are remembered when the key goes down. When either is another one at the end, when the keyboard is in a panel of another app, or when the app does not answer these questions, nothing is typed. What was true when the key went down counts too, even when it is over at the end. Two limits: an app that reports no window at the start is not checked for windows, and when macOS itself does not say where the keyboard is, only the app's own answer counts. The keys go to that one app, not to whatever is in front, so a switch at the last moment cannot misdirect them either.
 7. **What is not typed is kept.** The panel shows the text, why it was not typed, and Copy. It waits in the app until it is copied or deleted, or the app quits.
 8. **The clipboard is never read, and written only by a Copy button.** See below.
 9. **Nothing about the text is stored** unless the history is switched on. It is off at first. The last text stays in memory until the app quits, so it can be copied once more.
@@ -40,7 +40,9 @@ Three ways were looked at.
 
 Text goes in pieces of at most 20 UTF-16 units, never cutting a character in two. Between the pieces the rules 5 and 6 are checked again; when one fails, typing stops and the whole text is kept.
 
-A line break is ⇧↩, because a plain ↩ would send the message in many chat apps. In fields with one line, in terminals and in editors that have one inside, where any ↩ would run a command, a line break becomes a space.
+A line break is ⇧↩, because a plain ↩ would send the message in many chat apps. In fields with one line, in terminals and in editors that have one inside, where any ↩ would run a command, a line break becomes a space. Terminals and editors are known by a list of names, so one that is not on it, or a terminal inside a web page, still gets ⇧↩.
+
+When the key goes down again while the text is still being made, listening starts as soon as that text is typed.
 
 The app cannot see whether the other app took the keys. **Copy Last Text** in the menu is there for that.
 

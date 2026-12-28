@@ -82,7 +82,9 @@ public struct PastText: Codable, Equatable, Identifiable, Sendable {
             switch try historyFile.load() {
             case .value(let v): history = v
             case .missing: break
-            case .damaged(let kept): try FileManager.default.removeItem(at: kept)
+            case .damaged(let kept):
+                try FileManager.default.removeItem(at: kept)
+                problem = problem ?? "The history could not be read, so it was deleted."
             }
         } catch {
             historyLocked = true

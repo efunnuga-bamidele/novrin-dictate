@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import DictateCore
@@ -127,6 +128,30 @@ import Testing
         #expect(s.components(separatedBy: "SFSpeechAudioBufferRecognitionRequest(").count == 2 && s.contains("request.requiresOnDeviceRecognition = true") && s.contains("recogniser.supportsOnDeviceRecognition else"))
     }
     @Test func theClipboardIsOnlyWritten() {
-        for s in sources { for word in [".string(forType", ".data(forType", "pasteboardItems", "readObjects", "maskCommand"] { #expect(!s.text.contains(word), "\(s.name): \(word)") } }
+        for s in sources { for word in [".string(forType", ".data(forType", "pasteboardItems", "readObjects"] { #expect(!s.text.contains(word), "\(s.name): \(word)") } }
+        // Nor does it press ⌘V
+        #expect(!sources.first { $0.name == "Typist.swift" }!.text.contains("maskCommand"))
+    }
+}
+
+@Suite struct SingleKeyTests {
+    private let right = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x40), left = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x20)
+
+    @Test func downAndUp() {
+        var k = SingleKey(rightCommand: false)
+        #expect(k.changed(right) == .down && k.changed(right) == nil && k.changed([]) == .up)
+        #expect(k.changed(right) == .down && k.changed([]) == .up && k.changed([]) == nil && k.changed(right) == .down)
+    }
+    @Test func theLeftOneAndShortcutsAreNotIt() {
+        var k = SingleKey(rightCommand: false)
+        #expect(k.changed(left) == nil && k.changed([]) == nil)
+        #expect(k.changed(right.union(.shift)) == nil && k.changed(right) == nil && k.changed([]) == nil && k.changed(right) == .down)
+        #expect(k.changed(right.union(.command)) == .other && k.changed(right) == nil && k.changed([]) == nil && k.changed(right) == .down)
+        #expect(k.changed(NSEvent.ModifierFlags(rawValue: right.rawValue | 0x20)) == .other)
+    }
+    @Test func rightCommand() {
+        var k = SingleKey(rightCommand: true)
+        #expect(k.changed(right) == nil && k.changed([]) == nil)
+        #expect(k.changed(NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.command.rawValue | 0x10)) == .down)
     }
 }

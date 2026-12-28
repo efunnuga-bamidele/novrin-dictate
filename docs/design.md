@@ -58,7 +58,7 @@ In this order, all in `Cleaner`, without the recogniser:
 
 | Permission | For | When asked |
 |---|---|---|
-| Microphone | hearing, while the key is held | by the user's click, or the first time the key is held |
+| Microphone | hearing, while the key is held | by the user's click |
 | Accessibility | noticing Right ⌥ or Right ⌘ in other apps, seeing which window and what kind of field is in front, typing | by the user's click |
 | Speech Recognition | only on macOS 14 and 15 | by the user's click |
 

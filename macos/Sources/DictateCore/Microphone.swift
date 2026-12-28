@@ -17,22 +17,34 @@ import AVFoundation
         stop()
         guard AVCaptureDevice.default(for: .audio) != nil else { throw Failure.none }
         let engine = AVAudioEngine()
-        let format = engine.inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw Failure.none }
         let (stream, feed) = AsyncStream.makeStream(of: Sound.self)
-        engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: format, block: Self.tap(feed, level))
         self.engine = engine
         self.feed = feed
-        // Another microphone was chosen, or this one was pulled out: the engine has stopped by itself
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in MainActor.assumeIsolated { ended() } }
-        do {
-            engine.prepare()
-            try engine.start()
-        } catch {
+        // The engine has stopped by itself. Bluetooth headphones do this whenever their microphone is opened, so it goes on
+        // with the new format; when that fails or does not end, the microphone is gone.
+        var again = 3
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Not after stop(): a message may still be on its way
+                guard let self, self.engine === engine, self.feed != nil else { return }
+                again -= 1
+                do { if again < 0 { throw Failure.none }; try Self.listen(engine, feed, level) } catch { self.stop(); ended() }
+            }
+        }
+        do { try Self.listen(engine, feed, level) } catch {
             stop()
             throw error
         }
         return stream
+    }
+
+    private static func listen(_ engine: AVAudioEngine, _ feed: AsyncStream<Sound>.Continuation, _ level: @escaping @Sendable (Float) -> Void) throws {
+        engine.inputNode.removeTap(onBus: 0)
+        let format = engine.inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw Failure.none }
+        engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: format, block: tap(feed, level))
+        engine.prepare()
+        try engine.start()
     }
 
     public func stop() {

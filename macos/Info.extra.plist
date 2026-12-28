@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>To hear you while you hold the key. The sound stays on this Mac and is never saved.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>To turn what you say into text. This happens on this Mac only; no sound is sent anywhere.</string>
+</dict>
+</plist>
